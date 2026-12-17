@@ -6,8 +6,32 @@ const main=document.querySelector('main')
 const lang=document.querySelector('#lang')
 let zh=false
 const t=(en,cn)=>zh?cn:en
-const read=key=>JSON.parse(localStorage.getItem('vet:'+key)||'[]')
+const token=document.querySelector('meta[name=journal]')?.content
+const banner=document.createElement('div')
+main.before(banner)
+let state,failed=false,queue=Promise.resolve()
+async function request(body){
+ const response=await fetch('/data',{headers:{'X-Journal':token},method:body?'POST':'GET',body})
+ if(!response.ok)throw Error()
+ return response.json()
+}
+function update(key,data){
+ state.data[key]=data
+ const snapshot=JSON.stringify(state.data)
+ banner.textContent='Saving…'
+ queue=queue.then(async()=>{
+  if(failed)return
+  const result=await request('{"revision":'+state.revision+',"data":'+snapshot+'}')
+  state.revision=result.revision
+  banner.textContent=result.status
+ }).catch(()=>{
+  failed=true
+  banner.textContent='Save failed. Copy recent notes before reloading.'
+ })
+}
+const read=key=>token?(state.data[key]||[]):JSON.parse(localStorage.getItem('vet:'+key)||'[]')
 function save(key,data){
+ if(token){if(failed)return false;update(key,data);return true}
  try{localStorage.setItem('vet:'+key,JSON.stringify(data));return true}
  catch{alert(t('Could not save. Copy your notes first.','無法儲存，請先複製筆記。'));return false}
 }
@@ -45,7 +69,7 @@ function render(){
  if(page==='animals'||page==='journal'){
  const animal=page==='animals'
  const items=read(page)
- main.innerHTML='<h1>'+ (animal?t('My animal book','動物圖鑑'):t('My journal','我的日記'))+'</h1><article><form><input type="text" required pattern=".*\\S.*" placeholder="'+(animal?t('Animal name','動物名稱'):t('Entry title','日記標題'))+'"><textarea rows="5" required placeholder="'+(animal?t('Where does it live? What does it eat?','牠住在哪裡？吃什麼？'):t('Today I noticed… I wonder…','今天我發現… 我想知道…'))+'"></textarea><button>'+t('Save','儲存')+'</button></form><p>'+t('Saved only in this browser on this device.','只儲存在這台裝置的這個瀏覽器。')+'</p></article>'
+ main.innerHTML='<h1>'+ (animal?t('My animal book','動物圖鑑'):t('My journal','我的日記'))+'</h1><article><form><input type="text" required pattern=".*\\S.*" placeholder="'+(animal?t('Animal name','動物名稱'):t('Entry title','日記標題'))+'"><textarea rows="5" required placeholder="'+(animal?t('Where does it live? What does it eat?','牠住在哪裡？吃什麼？'):t('Today I noticed… I wonder…','今天我發現… 我想知道…'))+'"></textarea><button>'+t('Save','儲存')+'</button></form><p>'+(token?'Local journal · private backup status above':t('Saved only in this browser on this device.','只儲存在這台裝置的這個瀏覽器。'))+'</p></article>'
  const form=main.querySelector('form')
  form.onsubmit=e=>{
  e.preventDefault()
@@ -76,6 +100,26 @@ function render(){
  document.querySelector('#write').onclick=()=>location.hash='journal'
  main.querySelectorAll('input').forEach((box,i)=>box.onchange=()=>{checks[i]=box.checked;save(week,checks);render();main.querySelectorAll('input')[i].focus({preventScroll:true})})
 }
+async function boot(){
+ if(token){
+  try{
+   state=await request()
+   banner.textContent=state.status
+   if(!state.data)return
+   setInterval(async()=>{
+    const pending=queue
+    await pending
+    if(failed)return
+    try{
+     const result=await request()
+     if(queue===pending)banner.textContent=result.revision===state.revision?result.status:'Another tab changed this journal. Reload before editing.'
+    }catch{banner.textContent='Local server disconnected'}
+   },4000)
+  }catch{banner.textContent='Start the local journal server and reload.';return}
+ }
 lang.onclick=()=>{zh=!zh;render()}
 window.onhashchange=()=>{render();scrollTo(0,0)}
 render()
+
+}
+boot()
